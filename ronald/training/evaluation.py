@@ -30,6 +30,23 @@ def segmentation_metrics(prediction, label, nodules):
     return result
 
 
+def component_retention(prediction, label, nodules):
+    """Connected mask components are proxies, not verified individual nodules."""
+    from scipy import ndimage
+    mask = nodules.astype(bool) & (label != 255)
+    components, count = ndimage.label(mask, structure=np.ones((3, 3, 3)))
+    if not count:
+        return {'component_retention_min': None, 'component_retention_mean': None,
+                'components_retained_95_fraction': None, 'nodule_components': 0}
+    sizes = np.bincount(components.ravel())[1:]
+    retained = np.bincount(components[prediction == 0], minlength=count + 1)[1:]
+    fractions = retained / sizes
+    return {'component_retention_min': float(fractions.min()),
+            'component_retention_mean': float(fractions.mean()),
+            'components_retained_95_fraction': float((fractions >= .95).mean()),
+            'nodule_components': count}
+
+
 def overlay_figure(image, labels, prediction, nodules, title):
     import matplotlib
     matplotlib.use('Agg')
@@ -82,6 +99,8 @@ def evaluate(model, cases, root, config, device, out, epoch, writer=None, visual
         pred = probs.argmax(0).astype(np.uint8)
         row = {'case_id': case['case_id'], 'dataset': case['dataset'], 'has_nodules': case['has_nodules'],
                **segmentation_metrics(pred, labels, nodules)}
+        if config.get('retention_diagnostics', False):
+            row.update(component_retention(pred, labels, nodules))
         rows.append(row)
         if visualize and index < config['visualization_cases']:
             fig = overlay_figure(image, labels, pred, nodules, case['case_id'])

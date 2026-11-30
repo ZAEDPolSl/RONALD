@@ -1,0 +1,59 @@
+{
+  "seed": 42,
+  "epochs": 30,
+  "patch_size": [
+    96,
+    96,
+    96
+  ],
+  "channels": [
+    24,
+    48,
+    96,
+    192,
+    320
+  ],
+  "patches_per_case": 8,
+  "batch_size": 2,
+  "num_workers": 4,
+  "learning_rate": 3e-05,
+  "weight_decay": 1e-05,
+  "unannotated_weight": 0.5,
+  "sampling_probabilities": [
+    0.15,
+    0.3,
+    0.35,
+    0.2
+  ],
+  "amp": false,
+  "deterministic": true,
+  "validation_interval": 1,
+  "visualization_interval": 1,
+  "visualization_cases": 3,
+  "checkpoint_interval": 1,
+  "patience": 6,
+  "min_delta": 0.0001,
+  "gradient_clip": 12.0,
+  "overlap": 0.5,
+  "sw_batch_size": 2,
+  "loss": {
+    "class_weights": [
+      0.2,
+      1.0,
+      1.5
+    ],
+    "ce_weight": 1.0,
+    "tversky_weight": 1.0,
+    "cldice_weight": 0.2,
+    "nodule_weight": 4.0,
+    "tversky_alpha": 0.3,
+    "tversky_beta": 0.7,
+    "skeleton_iterations": 10
+  },
+  "selection": {
+    "metric": "nodule_retention",
+    "min_airway_dice": 0.78,
+    "min_vessel_dice": 0.72
+  },
+  "retention_diagnostics": true
+}

@@ -179,6 +179,16 @@ def test_end_to_end_train_resume_evaluate_predict(tmp_path):
     events = EventAccumulator(str(full / 'tensorboard')).Reload()
     assert events.Tags()['scalars'] and events.Tags()['images']
     run('train', *common, '--output', tmp_path / 'evaluation', '--evaluate', full / 'best.pt', '--split', 'test')
+    fine = tmp_path / 'finetune'
+    run('train', *common, '--output', fine, '--init-from', full / 'best.pt')
+    assert (fine / 'baseline' / 'epoch_0000_summary.json').exists()
+    assert (fine / 'initialization.json').exists()
+    assert load_checkpoint(fine / 'last.pt')['global_step'] == 2
+    fine_resumed = tmp_path / 'finetune_resumed'
+    run('train', *common, '--output', fine_resumed, '--resume', fine / 'epoch_0001.pt')
+    fa, fb = load_checkpoint(fine / 'last.pt'), load_checkpoint(fine_resumed / 'last.pt')
+    for key in fa['model']:
+        torch.testing.assert_close(fa['model'][key], fb['model'][key], rtol=0, atol=0)
     prediction = tmp_path / 'prediction.nii.gz'
     run('predict', '--checkpoint', full / 'best.pt', '--image', rows[2]['image'],
         '--lungs', rows[2]['lungs'], '--output', prediction, '--device', 'cpu')

@@ -19,6 +19,7 @@ from .data import PatchDataset
 from .evaluation import evaluate
 from .losses import PseudoLabelLoss
 from .optimization import optimizer_update, finite_forward_loss
+from .selection import selection_score
 from .model import UNet3D
 from .prepare import validate_splits
 
@@ -51,6 +52,12 @@ def validate_config(c):
         raise ValueError('Four sampling probabilities must be nonnegative and sum to one')
     if c['learning_rate'] <= 0 or c['gradient_clip'] <= 0 or c['weight_decay'] < 0:
         raise ValueError('Invalid optimizer configuration')
+    if c.get('selection') is not None:
+        if c['selection'].get('metric') != 'nodule_retention':
+            raise ValueError('Unknown selection metric')
+        for name in ('airway', 'vessel'):
+            if not 0 < c['selection'][f'min_{name}_dice'] <= 1:
+                raise ValueError('Retention selection requires positive Dice floors')
     loss = c['loss']
     if len(loss['class_weights']) != 3 or min(loss['class_weights']) <= 0:
         raise ValueError('Need three positive class weights')
@@ -152,6 +159,16 @@ def run(args):
                            out / args.split, checkpoint['epoch'] + 1, visualize=True)
         LOG.info('Evaluation complete: %s', metrics)
         return
+    init_from = getattr(args, 'init_from', None)
+    if init_from:
+        source = load_checkpoint(init_from)
+        if source['manifest_sha256'] != manifest_hash or source['config']['channels'] != config['channels']:
+            raise ValueError('Fine-tuning requires identical manifest and architecture')
+        model.load_state_dict(source['model'])
+        (out / 'initialization.json').write_text(json.dumps({
+            'checkpoint': str(Path(init_from).resolve()),
+            'sha256': hashlib.sha256(Path(init_from).read_bytes()).hexdigest(),
+            'source_epoch': source['epoch'] + 1, 'source_config': source['config']}, indent=2))
     dataset = PatchDataset(manifest['splits']['training'], root, config)
     if not any(c['has_nodules'] for c in dataset.cases):
         LOG.warning('No training scan has usable nodule masks: nodule penalty will be zero throughout training')
@@ -183,6 +200,20 @@ def run(args):
     (out / 'environment.json').write_text(json.dumps(provenance(), indent=2))
     writer = SummaryWriter(str(out / 'tensorboard'), purge_step=global_step + 1 if args.resume else None)
     try:
+        if init_from:
+            baseline = evaluate(model, manifest['splits']['validation'], root, config, device,
+                                out / 'baseline', 0, writer, visualize=True, log_step=0)
+            score = selection_score(baseline, config)
+            if score is None:
+                raise ValueError('Source model fails configured segmentation floors; inspect baseline')
+            best = score
+            state = {'model': model.state_dict(), 'optimizer': optimizer.state_dict(),
+                     'scheduler': scheduler.state_dict(), 'scaler': scaler.state_dict(),
+                     'rng': rng_state(), 'epoch': -1, 'global_step': 0, 'best': best,
+                     'bad_checks': 0, 'config': config, 'manifest_sha256': manifest_hash,
+                     'preprocessing': manifest['preprocessing']}
+            atomic_save(state, out / 'best.pt')
+            atomic_save(state, out / 'last.pt')
         for epoch in range(start, config['epochs']):
             t0 = time.monotonic()
             dataset.epoch = epoch
@@ -229,13 +260,8 @@ def run(args):
                                    out / 'validation', epoch + 1, writer,
                                    visualize=epoch == 0 or (epoch + 1) % config['visualization_interval'] == 0,
                                    log_step=global_step)
-                # Foreground Dice selects segmentation checkpoint; NPV is reported but
-                # dominated by background and unsuitable as the sole selection criterion.
-                dice = [metrics[f'all/{name}_dice'] for name in ('airway', 'vessel')]
-                if any(v is None for v in dice):
-                    raise ValueError('Validation must contain both airway and vessel target classes')
-                score = float(np.mean(dice))
-                improved = score > best + config['min_delta']
+                score = selection_score(metrics, config)
+                improved = score is not None and score > best + config['min_delta']
                 if improved:
                     best, bad_checks = score, 0
                 else:
@@ -244,7 +270,8 @@ def run(args):
             scheduler.step()
             record = {'epoch': epoch + 1, 'global_step': global_step, 'seconds': time.monotonic() - t0,
                       'learning_rate': lr, 'train': {k: v / count for k, v in totals.items()},
-                      'validation': metrics, 'best_foreground_dice': best}
+                      'validation': metrics,
+                      ('best_retention' if config.get('selection') else 'best_foreground_dice'): best}
             with (out / 'metrics.jsonl').open('a') as f:
                 f.write(json.dumps(record, allow_nan=False) + '\n')
             for key, value in record['train'].items():
@@ -261,7 +288,7 @@ def run(args):
                 atomic_save(state, out / 'best.pt')
             if (epoch + 1) % config['checkpoint_interval'] == 0:
                 atomic_save(state, out / f'epoch_{epoch + 1:04d}.pt')
-            LOG.info('Epoch %d/%d loss=%.5f best_fg_dice=%.5f time=%.1fs', epoch + 1,
+            LOG.info('Epoch %d/%d loss=%.5f best_selection_score=%.5f time=%.1fs', epoch + 1,
                      config['epochs'], record['train']['total'], best, record['seconds'])
             if bad_checks >= config['patience']:
                 LOG.info('Early stopping after %d validation checks without improvement', bad_checks)
@@ -277,6 +304,7 @@ def main():
     p.add_argument('--output', required=True)
     p.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     group = p.add_mutually_exclusive_group()
+    group.add_argument('--init-from', help='Fine-tune trusted weights with fresh optimizer and validation baseline')
     group.add_argument('--resume', help='Trusted checkpoint; resumes from next epoch')
     group.add_argument('--evaluate', help='Trusted checkpoint; no training')
     p.add_argument('--resume-fp32', action='store_true', help='Allow only amp=true to false when resuming into a new output directory')
