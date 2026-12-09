@@ -25,11 +25,11 @@ translated to `/mnt/pmanas/OPPRP/...`. The builder does not infer PLCS4 membersh
 from every scan in the much larger OPPRP directory.
 
 Per-scan masks: `airways_final.nrrd`, `vessels_final.nrrd`, `lungs.nrrd`, optional
-`mediastinum.nrrd`, optional `region_grow.nrrd`. The latter may contain positive
-integer nodule instance IDs; preprocessing unions these to one nodule mask.
-Other `region_grow*` variants are not assumed equivalent without checking their
-meaning. Missing nodule masks retain the reduced training weight. LUNA always
-uses class-1 generation in these commands.
+`mediastinum.nrrd`. Whole-volume `region_grow*` and MiMSeg files are no longer
+automatically treated as nodule annotations. Use the verified point-associated
+ROI import in [Annotation target repair](../../docs/ANNOTATION_TARGET_REPAIR.md)
+for Moltest 1 and DUKE. Missing annotation targets retain reduced training weight.
+LUNA uses class-1 generation in these commands.
 
 LUNA annotation files:
 

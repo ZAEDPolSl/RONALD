@@ -82,6 +82,8 @@ all ablations. Test cases never enter training or checkpoint selection.
 
 ## Preprocessing and nodule masks
 
+For the corrected Moltest/DUKE annotation source, see [Annotation target repair](../../docs/ANNOTATION_TARGET_REPAIR.md). Legacy whole-volume `region_grow.nrrd` is not a verified point-annotation mask.
+
 - Reorient to LPS and resample in physical space (default **0.8 mm XYZ**): linear
   interpolation for HU CT, nearest neighbor for labels. Inspect the audit before
   training. Set finer spacing if native small-vessel detail warrants it; finer

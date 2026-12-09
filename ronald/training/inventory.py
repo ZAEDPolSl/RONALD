@@ -131,12 +131,12 @@ def build_inventory(config, read_mount=None, patient_map=None, completed=None, n
                 else:
                     series_uid = ''
                 notify('current', f'Checking optional masks: {folder}')
-                for key, filename in [('mediastinum', 'mediastinum.nrrd'), ('nodules', 'region_grow.nrrd')]:
+                for key, filename in [('mediastinum', 'mediastinum.nrrd')]:
                     path = folder / filename
                     if path.is_file() and not (key == 'nodules' and dataset['key'] == 'luna16'):
                         paths[key] = path
-                # Do not infer the semantics of intermediate/mimseg/ROI variants from
-                # their filenames. Only the configured canonical region-grow mask is used.
+                # Whole-volume region_grow/MiMSeg files are not annotation masks.
+                # Import verified per-annotation ROIs with repair_annotations instead.
                 row = {key: '' for key in FIELDS}
                 row.update({key: str(target / path.relative_to(mount)) for key, path in paths.items()})
                 patient_key = dataset['identity_group'] + ':' + normalized_identity(identity)

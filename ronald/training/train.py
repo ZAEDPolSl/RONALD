@@ -118,6 +118,27 @@ def provenance():
             'git_commit': commit, 'cuda': torch.version.cuda, 'argv': sys.argv}
 
 
+def validate_annotation_initialization(manifest, manifest_path, checkpoint):
+    """Allow weights-only transfer across a verified label-only cache revision."""
+    revision = manifest.get('annotation_revision', {})
+    if revision.get('source_manifest_sha256') != checkpoint['manifest_sha256']:
+        raise ValueError('Annotation revision does not descend from checkpoint manifest')
+    source_path = Path(revision['source_manifest'])
+    if hashlib.sha256(source_path.read_bytes()).hexdigest() != checkpoint['manifest_sha256']:
+        raise ValueError('Annotation source manifest fingerprint mismatch')
+    source = json.loads(source_path.read_text())
+    if source['preprocessing'] != manifest['preprocessing']:
+        raise ValueError('Annotation revision changed image preprocessing')
+    for split in ('training', 'validation', 'test'):
+        def identity(cases):
+            return sorted((c['case_id'], c['patient_id'], c['image_sha256'], c['dataset']) for c in cases)
+        if identity(source['splits'][split]) != identity(manifest['splits'][split]):
+            raise ValueError('Annotation revision changed split identities')
+    verification = json.loads((manifest_path.parent/'verification.json').read_text())
+    if verification.get('status') != 'passed' or verification.get('manifest_sha256') != hashlib.sha256(manifest_path.read_bytes()).hexdigest():
+        raise ValueError('Annotation revision has not passed verification')
+
+
 def run(args):
     manifest_path = Path(args.manifest).resolve()
     manifest_bytes = manifest_path.read_bytes()
@@ -128,6 +149,8 @@ def run(args):
     config = json.loads(Path(args.config).read_text())
     validate_config(config)
     fp32_transition = getattr(args, 'resume_fp32', False)
+    if getattr(args, 'init_annotation_revision', False) and not getattr(args, 'init_from', None):
+        raise ValueError('--init-annotation-revision requires --init-from')
     if fp32_transition and (not args.resume or config['amp']):
         raise ValueError('--resume-fp32 requires --resume and amp=false config')
     if not config['amp']:
@@ -162,8 +185,12 @@ def run(args):
     init_from = getattr(args, 'init_from', None)
     if init_from:
         source = load_checkpoint(init_from)
-        if source['manifest_sha256'] != manifest_hash or source['config']['channels'] != config['channels']:
-            raise ValueError('Fine-tuning requires identical manifest and architecture')
+        if source['config']['channels'] != config['channels']:
+            raise ValueError('Fine-tuning requires identical architecture')
+        if getattr(args, 'init_annotation_revision', False):
+            validate_annotation_initialization(manifest, manifest_path, source)
+        elif source['manifest_sha256'] != manifest_hash:
+            raise ValueError('Fine-tuning requires identical manifest; verified label revisions require --init-annotation-revision')
         model.load_state_dict(source['model'])
         (out / 'initialization.json').write_text(json.dumps({
             'checkpoint': str(Path(init_from).resolve()),
@@ -307,6 +334,7 @@ def main():
     group.add_argument('--init-from', help='Fine-tune trusted weights with fresh optimizer and validation baseline')
     group.add_argument('--resume', help='Trusted checkpoint; resumes from next epoch')
     group.add_argument('--evaluate', help='Trusted checkpoint; no training')
+    p.add_argument('--init-annotation-revision', action='store_true', help='Weights-only transfer after verified label-only revision with identical split identities')
     p.add_argument('--resume-fp32', action='store_true', help='Allow only amp=true to false when resuming into a new output directory')
     p.add_argument('--split', choices=['validation', 'test'], default='test')
     args = p.parse_args()

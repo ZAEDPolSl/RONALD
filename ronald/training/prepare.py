@@ -205,6 +205,8 @@ def prepare_locked(args, out, state):
         source = 'unavailable'
         nodules = np.zeros(air.shape, dtype=bool)
         case_dir = state.staging(case_id)
+        if paths['nodules'] and Path(paths['nodules']).name in {'region_grow.nrrd', 'region_grow1.nrrd', 'region_grow_roi.nrrd', 'mimseg.nrrd', 'mimseg_binary.nrrd'}:
+            raise ValueError('Unverified whole-volume nodule mask in inventory. Clear the nodules column, prepare CT/pseudo-labels, then use repair_annotations with original per-annotation ROIs.')
         if paths['nodules']:
             nodules = binary_on_reference(paths['nodules'], ref, allow_instance_labels=True)
             source = 'provided'

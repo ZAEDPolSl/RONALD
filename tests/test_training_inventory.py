@@ -26,7 +26,7 @@ def test_inventory_remaps_mount_and_filters_incomplete_cases(tmp_path):
     assert rows[0]['nodules'] == ''  # Unverified ROI variants are not automatically selected.
     assert any(r['status'] == 'missing' for r in report)
     (tmp_path / 'masks/complete/region_grow.nrrd').touch()
-    assert build_inventory(config, tmp_path)[0][0]['nodules'].endswith('/region_grow.nrrd')
+    assert build_inventory(config, tmp_path)[0][0]['nodules'] == ''
 
 
 def test_luna_discovery_excludes_lung_segmentations(tmp_path):
